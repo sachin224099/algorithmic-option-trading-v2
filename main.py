@@ -66,8 +66,8 @@ def filter_and_save_final_signals(signals, timestamp=None, final_signals_dir="da
             if signal_type == "CE" and oi_structure != "LONG_BUILDUP":
                 continue
             
-            # Condition 4: atr_expanding_3_candles = True
-            atr_expanding = signal.get("atr_expanding_3_candles", False)
+            # Condition 4: atr_expanding_2_candles = True
+            atr_expanding = signal.get("atr_expanding_2_candles", False)
             if not atr_expanding:
                 continue
             

@@ -408,3 +408,20 @@ def detect_compression(df, atr_series, window=10):
     range_compression = range_recent < range_old * 0.7
 
     return atr_compression and range_compression
+
+
+def calculate_rsi_wilder(df, period=14):
+
+    delta = df['close'].diff()
+
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+
+    avg_gain = gain.ewm(alpha=1/period, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1/period, adjust=False).mean()
+
+    rs = avg_gain / avg_loss
+
+    rsi = 100 - (100 / (1 + rs))
+
+    return rsi    
