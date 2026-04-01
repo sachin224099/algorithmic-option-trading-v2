@@ -23,11 +23,14 @@ def filter_and_save_final_signals(signals, timestamp=None, final_signals_dir="da
     """
     Filter signals based on specific conditions and save to a timestamped JSON file.
     
-    Conditions:
-    - score >= 75
-    - oi_trend = "OI_RISING"
-    - oi_structure: PE = "SHORT_BUILDUP", CE = "LONG_BUILDUP"
-    - atr_expanding_3_candles = True
+    Strategy-specific conditions:
+    - ema_pullback_trend:
+      - score >= 75
+    - all other strategies:
+      - score >= 70
+      - oi_trend = "OI_RISING"
+      - oi_structure: PE = "SHORT_BUILDUP", CE = "LONG_BUILDUP"
+      - atr_expanding_2_candles = True
     
     Parameters:
         signals: List of signal dictionaries
@@ -47,31 +50,32 @@ def filter_and_save_final_signals(signals, timestamp=None, final_signals_dir="da
     filtered_signals = []
     for signal in signals:
         try:
-            # Condition 1: score >= 75
+            strategy = signal.get("strategy", "breakout")
             score = signal.get("score", 0)
-            if score < 70:
-                continue
-            
-            # Condition 2: oi_trend = "OI_RISING"
-            oi_trend = signal.get("oi_trend")
-            if oi_trend != "OI_RISING":
-                continue
-            
-            # Condition 3: oi_structure based on signal type
-            signal_type = signal.get("signal")
-            oi_structure = signal.get("oi_structure")
-            
-            if signal_type == "PE" and oi_structure != "SHORT_BUILDUP":
-                continue
-            if signal_type == "CE" and oi_structure != "LONG_BUILDUP":
-                continue
-            
-            # Condition 4: atr_expanding_2_candles = True
-            atr_expanding = signal.get("atr_expanding_2_candles", False)
-            if not atr_expanding:
-                continue
-            
-            # All conditions met, add to filtered list
+
+            if strategy == "ema_pullback_trend":
+                if score < 75:
+                    continue
+            else:
+                if score < 70:
+                    continue
+
+                oi_trend = signal.get("oi_trend")
+                if oi_trend != "OI_RISING":
+                    continue
+
+                signal_type = signal.get("signal")
+                oi_structure = signal.get("oi_structure")
+
+                if signal_type == "PE" and oi_structure != "SHORT_BUILDUP":
+                    continue
+                if signal_type == "CE" and oi_structure != "LONG_BUILDUP":
+                    continue
+
+                atr_expanding = signal.get("atr_expanding_2_candles", False)
+                if not atr_expanding:
+                    continue
+
             filtered_signals.append(signal)
         except Exception as e:
             symbol = signal.get("symbol", "UNKNOWN")

@@ -133,7 +133,7 @@ def run_backtest_example():
     # Step 2: Determine date range for historical data
     # Use last 30 days for backtest (adjust as needed)
     to_date = datetime.now()
-    from_date = to_date - timedelta(days=30)
+    from_date = to_date - timedelta(days=20)
     
     # Ensure we have enough future candles (4 candles = 1 hour)
     to_date = to_date + timedelta(hours=2)

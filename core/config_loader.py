@@ -24,9 +24,28 @@ class Config:
 
     def get_timeframe_minutes(self):
         return self.get("strategy", "timeframe_minutes")
+
+    def get_enabled_strategies(self):
+        strategies = self.get("strategy", "enabled_strategies")
+        return strategies if strategies else ["breakout"]
     
     def get_lookback_candles(self):
         return self.get("strategy", "lookback_candles")
+
+    def get_opening_range_minutes(self):
+        return self.get("strategy", "opening_range_minutes")
+
+    def get_opening_range_signal_minutes(self):
+        return self.get("strategy", "opening_range_signal_minutes")
+
+    def get_ema_fast_period(self):
+        return self.get("strategy", "ema_fast_period")
+
+    def get_ema_slow_period(self):
+        return self.get("strategy", "ema_slow_period")
+
+    def get_ema_pullback_max_distance_pct(self):
+        return self.get("strategy", "ema_pullback_max_distance_pct")
     
     def get_futures_target_atr_multiplier(self):
         return self.get("futures", "target_atr_multiplier")
@@ -37,8 +56,20 @@ class Config:
     def get_options_default_delta(self):
         return self.get("options", "default_delta")
     
-    def get_scoring_weights(self):
-        return self.get("scoring", "weights")
+    def get_scoring_weights(self, strategy_name=None):
+        weights = self.get("scoring", "weights")
+
+        if strategy_name is None:
+            return weights
+
+        # Backward compatibility: if weights are flat, return as-is.
+        if "default" not in weights:
+            return weights
+
+        merged_weights = dict(weights["default"])
+        strategy_overrides = weights.get(strategy_name, {})
+        merged_weights.update(strategy_overrides)
+        return merged_weights
 
     def get_compression_window(self):
         return self.get("strategy", "compression_window")

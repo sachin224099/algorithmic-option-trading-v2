@@ -20,8 +20,39 @@ from indicators.indicator_metrics_calculator import (
 )
 from indicators.breakout import liquidity_sweep_breakout
 from indicators.bollinger_compression_detector import BollingerCompressionDetector
+from indicators.ema_pullback import ema_pullback_signal, get_ema_pullback_context
+from indicators.opening_range_breakout import opening_range_breakout_signal, get_opening_range_breakout_context
 from scoring.signal_scorer import SignalScorer
 from core.config_loader import Config
+
+
+def _generate_strategy_signals(df_closed: pd.DataFrame, config: Config):
+    strategy_signals = []
+
+    for strategy_name in config.get_enabled_strategies():
+        signal = None
+
+        if strategy_name == "breakout":
+            signal = breakout_signal(df_closed, config.get_lookback_candles())
+        elif strategy_name == "opening_range_breakout":
+            signal = opening_range_breakout_signal(
+                df_closed,
+                timeframe_minutes=config.get_timeframe_minutes(),
+                opening_range_minutes=config.get_opening_range_minutes(),
+                signal_window_minutes=config.get_opening_range_signal_minutes()
+            )
+        elif strategy_name == "ema_pullback_trend":
+            signal = ema_pullback_signal(
+                df_closed,
+                fast_period=config.get_ema_fast_period(),
+                slow_period=config.get_ema_slow_period(),
+                max_distance_pct=config.get_ema_pullback_max_distance_pct()
+            )
+
+        if signal is not None:
+            strategy_signals.append((strategy_name, signal))
+
+    return strategy_signals
 
 
 def generate_signals_for_symbol(
@@ -29,7 +60,9 @@ def generate_signals_for_symbol(
     futures_symbol: str,
     df_closed: pd.DataFrame,
     config: Config,
-    scorer: SignalScorer
+    scorer: SignalScorer,
+    strategy_name: str,
+    signal_type: str
 ) -> Optional[Dict[str, Any]]:
     """
     Generate signal for a single symbol using historical candle data.
@@ -48,12 +81,6 @@ def generate_signals_for_symbol(
         Signal dictionary with all metrics and score, or None if no signal
     """
     if df_closed is None or len(df_closed) < 2:
-        return None
-    
-    # Check for breakout signal
-    signal_type = breakout_signal(df_closed, config.get_lookback_candles())
-    
-    if signal_type is None:
         return None
     
     # Calculate all metrics
@@ -84,6 +111,17 @@ def generate_signals_for_symbol(
         vwap_context = extract_vwap_context(df_closed)
         is_compression = detect_compression(df_closed, atr_series, config.get_compression_window())
         is_liquidity_sweep_breakout_flag = liquidity_sweep_breakout(df_closed, config.get_lookback_candles())
+        ema_context = get_ema_pullback_context(
+            df_closed,
+            fast_period=config.get_ema_fast_period(),
+            slow_period=config.get_ema_slow_period()
+        )
+        orb_context = get_opening_range_breakout_context(
+            df_closed,
+            timeframe_minutes=config.get_timeframe_minutes(),
+            opening_range_minutes=config.get_opening_range_minutes(),
+            signal_window_minutes=config.get_opening_range_signal_minutes()
+        )
         
         # Calculate Bollinger compression
         try:
@@ -96,6 +134,7 @@ def generate_signals_for_symbol(
         signal = {
             "symbol": symbol,
             "futures_symbol": futures_symbol,
+            "strategy": strategy_name,
             "signal": signal_type,
             "close": df_closed.iloc[-1]["close"],
             "volume_spike_ratio": volume_spike_ratio,
@@ -115,6 +154,25 @@ def generate_signals_for_symbol(
             "is_compression": is_compression,
             "is_bollinger_compression": is_bollinger_compression,
             "is_liquidity_sweep_breakout": is_liquidity_sweep_breakout_flag,
+            "ema_fast": ema_context["ema_fast"],
+            "ema_slow": ema_context["ema_slow"],
+            "ema_gap_pct": ema_context["ema_gap_pct"],
+            "ema_fast_slope_pct": ema_context["ema_fast_slope_pct"],
+            "ema_slow_slope_pct": ema_context["ema_slow_slope_pct"],
+            "ema_pullback_distance_pct": ema_context["ema_pullback_distance_pct"],
+            "ema_trend_direction": ema_context["ema_trend_direction"],
+            "ema_trend_aligned": ema_context["ema_trend_aligned"],
+            "ema_pullback_valid": ema_context["ema_pullback_valid"],
+            "ema_resumption_strength": ema_context["ema_resumption_strength"],
+            "orb_opening_high": orb_context["orb_opening_high"],
+            "orb_opening_low": orb_context["orb_opening_low"],
+            "orb_range_size": orb_context["orb_range_size"],
+            "orb_range_pct": orb_context["orb_range_pct"],
+            "orb_breakout_distance_pct": orb_context["orb_breakout_distance_pct"],
+            "orb_signal_minutes_from_range_end": orb_context["orb_signal_minutes_from_range_end"],
+            "orb_window_valid": orb_context["orb_window_valid"],
+            "orb_breakout_strength": orb_context["orb_breakout_strength"],
+            "orb_direction": orb_context["orb_direction"],
             "options": {
                 "volume_spike": 1.0  # Default value for backtest (options data not available)
             }
@@ -177,10 +235,19 @@ def generate_signals(futures_df: pd.DataFrame, config: Config, scorer: SignalSco
         if len(df_closed) < config.get_lookback_candles() + 5:
             continue
         
-        signal = generate_signals_for_symbol(symbol, futures_symbol, df_closed, config, scorer)
-        
-        if signal is not None:
-            signals.append(signal)
+        for strategy_name, signal_type in _generate_strategy_signals(df_closed, config):
+            signal = generate_signals_for_symbol(
+                symbol,
+                futures_symbol,
+                df_closed,
+                config,
+                scorer,
+                strategy_name,
+                signal_type
+            )
+
+            if signal is not None:
+                signals.append(signal)
     
     return signals
 
@@ -506,6 +573,7 @@ class BreakoutBacktestEngine:
                             'date': timestamp.date(),
                             'symbol': symbol,
                             'futures_symbol': futures_symbol,
+                            'strategy': position.get('strategy'),
                             'signal': position['signal'],
                             'score': position.get('score', 0),
                             'entry_time': position['entry_time'],
@@ -537,7 +605,26 @@ class BreakoutBacktestEngine:
                             'above_vwap_duration_min': position.get('above_vwap_duration_min'),
                             'is_compression': position.get('is_compression'),
                             'is_bollinger_compression': position.get('is_bollinger_compression'),
-                            'is_liquidity_sweep_breakout': position.get('is_liquidity_sweep_breakout')
+                            'is_liquidity_sweep_breakout': position.get('is_liquidity_sweep_breakout'),
+                            'ema_fast': position.get('ema_fast'),
+                            'ema_slow': position.get('ema_slow'),
+                            'ema_gap_pct': position.get('ema_gap_pct'),
+                            'ema_fast_slope_pct': position.get('ema_fast_slope_pct'),
+                            'ema_slow_slope_pct': position.get('ema_slow_slope_pct'),
+                            'ema_pullback_distance_pct': position.get('ema_pullback_distance_pct'),
+                            'ema_trend_direction': position.get('ema_trend_direction'),
+                            'ema_trend_aligned': position.get('ema_trend_aligned'),
+                            'ema_pullback_valid': position.get('ema_pullback_valid'),
+                            'ema_resumption_strength': position.get('ema_resumption_strength'),
+                            'orb_opening_high': position.get('orb_opening_high'),
+                            'orb_opening_low': position.get('orb_opening_low'),
+                            'orb_range_size': position.get('orb_range_size'),
+                            'orb_range_pct': position.get('orb_range_pct'),
+                            'orb_breakout_distance_pct': position.get('orb_breakout_distance_pct'),
+                            'orb_signal_minutes_from_range_end': position.get('orb_signal_minutes_from_range_end'),
+                            'orb_window_valid': position.get('orb_window_valid'),
+                            'orb_breakout_strength': position.get('orb_breakout_strength'),
+                            'orb_direction': position.get('orb_direction')
                         }
                         
                         self.trade_results.append(trade_result)
@@ -594,6 +681,7 @@ class BreakoutBacktestEngine:
                             open_positions[signal_symbol] = {
                                 'symbol': signal_symbol,
                                 'futures_symbol': futures_symbol,
+                                'strategy': signal.get("strategy"),
                                 'signal': signal_type,
                                 'score': signal_score,
                                 'entry_time': timestamp,
@@ -618,7 +706,26 @@ class BreakoutBacktestEngine:
                                 'above_vwap_duration_min': signal.get("above_vwap_duration_min"),
                                 'is_compression': signal.get("is_compression"),
                                 'is_bollinger_compression': signal.get("is_bollinger_compression"),
-                                'is_liquidity_sweep_breakout': signal.get("is_liquidity_sweep_breakout")
+                                'is_liquidity_sweep_breakout': signal.get("is_liquidity_sweep_breakout"),
+                                'ema_fast': signal.get("ema_fast"),
+                                'ema_slow': signal.get("ema_slow"),
+                                'ema_gap_pct': signal.get("ema_gap_pct"),
+                                'ema_fast_slope_pct': signal.get("ema_fast_slope_pct"),
+                                'ema_slow_slope_pct': signal.get("ema_slow_slope_pct"),
+                                'ema_pullback_distance_pct': signal.get("ema_pullback_distance_pct"),
+                                'ema_trend_direction': signal.get("ema_trend_direction"),
+                                'ema_trend_aligned': signal.get("ema_trend_aligned"),
+                                'ema_pullback_valid': signal.get("ema_pullback_valid"),
+                                'ema_resumption_strength': signal.get("ema_resumption_strength"),
+                                'orb_opening_high': signal.get("orb_opening_high"),
+                                'orb_opening_low': signal.get("orb_opening_low"),
+                                'orb_range_size': signal.get("orb_range_size"),
+                                'orb_range_pct': signal.get("orb_range_pct"),
+                                'orb_breakout_distance_pct': signal.get("orb_breakout_distance_pct"),
+                                'orb_signal_minutes_from_range_end': signal.get("orb_signal_minutes_from_range_end"),
+                                'orb_window_valid': signal.get("orb_window_valid"),
+                                'orb_breakout_strength': signal.get("orb_breakout_strength"),
+                                'orb_direction': signal.get("orb_direction")
                             }
         
         # Close any remaining open positions at the end of data
@@ -648,6 +755,7 @@ class BreakoutBacktestEngine:
                 'date': last_candle['date'].date(),
                 'symbol': symbol,
                 'futures_symbol': position['futures_symbol'],
+                'strategy': position.get('strategy'),
                 'signal': position['signal'],
                 'score': position.get('score', 0),
                 'entry_time': position['entry_time'],
@@ -679,7 +787,26 @@ class BreakoutBacktestEngine:
                 'above_vwap_duration_min': position.get('above_vwap_duration_min'),
                 'is_compression': position.get('is_compression'),
                 'is_bollinger_compression': position.get('is_bollinger_compression'),
-                'is_liquidity_sweep_breakout': position.get('is_liquidity_sweep_breakout')
+                'is_liquidity_sweep_breakout': position.get('is_liquidity_sweep_breakout'),
+                'ema_fast': position.get('ema_fast'),
+                'ema_slow': position.get('ema_slow'),
+                'ema_gap_pct': position.get('ema_gap_pct'),
+                'ema_fast_slope_pct': position.get('ema_fast_slope_pct'),
+                'ema_slow_slope_pct': position.get('ema_slow_slope_pct'),
+                'ema_pullback_distance_pct': position.get('ema_pullback_distance_pct'),
+                'ema_trend_direction': position.get('ema_trend_direction'),
+                'ema_trend_aligned': position.get('ema_trend_aligned'),
+                'ema_pullback_valid': position.get('ema_pullback_valid'),
+                'ema_resumption_strength': position.get('ema_resumption_strength'),
+                'orb_opening_high': position.get('orb_opening_high'),
+                'orb_opening_low': position.get('orb_opening_low'),
+                'orb_range_size': position.get('orb_range_size'),
+                'orb_range_pct': position.get('orb_range_pct'),
+                'orb_breakout_distance_pct': position.get('orb_breakout_distance_pct'),
+                'orb_signal_minutes_from_range_end': position.get('orb_signal_minutes_from_range_end'),
+                'orb_window_valid': position.get('orb_window_valid'),
+                'orb_breakout_strength': position.get('orb_breakout_strength'),
+                'orb_direction': position.get('orb_direction')
             }
             
             self.trade_results.append(trade_result)
