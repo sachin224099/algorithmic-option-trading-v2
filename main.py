@@ -9,6 +9,7 @@ from exception.exception_handler import handle_exceptions
 from signals.fifteen_min_signal import get_fifteen_min_signals
 from options.strike_selector import filter_strikes_near_spot
 from utils.file_operations import save_signals_with_timestamp
+from utils.file_operations import _make_json_serializable
 from target_stoploss.target_stop_loss_calculator import calculate_target_stop_loss_futures
 from target_stoploss.target_stop_loss_calculator import calculate_target_stop_loss_options
 from target_stoploss.target_stop_loss_calculator import calculate_target_stop_loss_fixed_percentage
@@ -16,6 +17,7 @@ from data.options_data import populate_options_ltp
 from utils.signal_serializer import serialize_signal
 from scoring.signal_scorer import SignalScorer
 from options.options_metrics import OptionsMetrics
+from trade_manager.database import TradeDatabase
 import orjson
 
 
@@ -95,7 +97,7 @@ def filter_and_save_final_signals(signals, timestamp=None, final_signals_dir="da
     data = {
         "timestamp": timestamp.isoformat(),
         "count": len(filtered_signals),
-        "signals": filtered_signals
+        "signals": [_make_json_serializable(signal) for signal in filtered_signals]
     }
     
     # Save to JSON file
@@ -110,7 +112,9 @@ def filter_and_save_final_signals(signals, timestamp=None, final_signals_dir="da
 def main():
     """Main scheduler that runs scan every 15 minutes."""
     config = Config()
+    signal_db = TradeDatabase()
     timeframe_minutes = config.get_timeframe_minutes()
+    options_enabled = config.get_options_enabled()
     start_time = datetime.now()
     print(f"Starting scheduled scans. First run at: {start_time.strftime('%Y-%m-%d %H:%M:%S')}")
     
@@ -120,6 +124,7 @@ def main():
     while True:
         iteration += 1
         run_start = datetime.now()
+        scan_batch_id = run_start.strftime("%Y%m%d_%H%M%S_%f")
         print(f"\n{'='*60}")
         print(f"Iteration {iteration} - Starting at: {run_start.strftime('%Y-%m-%d %H:%M:%S')}")
         print(f"{'='*60}")
@@ -128,45 +133,65 @@ def main():
             zerodha_client = ZerodhaClient(config)
             futures_master = zerodha_client.futures_master
             signals = get_fifteen_min_signals(futures_master)
-            if len(signals) == 0:
+
+            for signal in signals:
+                signal["scan_batch_id"] = scan_batch_id
+                signal["scan_time"] = run_start
+                signal["timeframe_minutes"] = timeframe_minutes
+
+            if signals:
+                persisted_count = signal_db.insert_signal_events(
+                    signals,
+                    scan_batch_id=scan_batch_id,
+                    scan_time=run_start
+                )
+                print(f"Persisted {persisted_count} signal event(s) to DB before filtering")
+            else:
                 print("No signals found")
-            nfo_instruments = zerodha_client.load_nfo_instruments()
-            symbols = [signal["symbol"] for signal in signals]
-            stock_spot_prices = zerodha_client.get_stock_spot_prices(symbols)
-            #print(stock_spot_prices)
+
+            nfo_instruments = None
+            stock_spot_prices = {}
+            if options_enabled:
+                nfo_instruments = zerodha_client.load_nfo_instruments()
+                symbols = [signal["symbol"] for signal in signals]
+                stock_spot_prices = zerodha_client.get_stock_spot_prices(symbols)
+                #print(stock_spot_prices)
             
             # Create a copy of signals for JSON serialization without affecting original structure
             signals_for_json = []
             for signal in signals:
                 try:
                     symbol = signal["symbol"]
-                    # Check if symbol exists in stock_spot_prices
-                    if symbol not in stock_spot_prices:
-                        print(f"⚠️ Skipping {symbol}: spot price not available")
-                        continue
-                    
-                    options = filter_strikes_near_spot(nfo_instruments, symbol, signal["signal"], stock_spot_prices[symbol], signal["current_atr"])
-                    options = OptionsMetrics(zerodha_client).populate_options_metrics(options)
-                    if options is None:
-                        print(f"⚠️ Skipping {symbol}: no suitable option strike found")
-                        continue
-                    
-                    options = populate_options_ltp(options, zerodha_client)
-                    if options is None:
-                        print(f"⚠️ Skipping {symbol}: failed to populate option LTP")
-                        continue
-                    
+
                     # Create a copy of signal for JSON without modifying original
                     # Convert pandas Series to dict first to avoid string conversion of dict values
                     signal_copy = signal.to_dict() if isinstance(signal, pd.Series) else signal.copy()
                     futures_target_stop_loss = calculate_target_stop_loss_fixed_percentage(signal["close"], signal["signal"])
                     signal_copy["futures_target_sl_context"] = futures_target_stop_loss
-                    
-                    options_target_stop_loss = calculate_target_stop_loss_options(futures_target_stop_loss, options["last_price"], signal["close"], config)
 
-                    options["options_target_sl_context"] = options_target_stop_loss
+                    if options_enabled:
+                        # Check if symbol exists in stock_spot_prices
+                        if symbol not in stock_spot_prices:
+                            print(f"⚠️ Skipping options for {symbol}: spot price not available")
+                            signals_for_json.append(signal_copy)
+                            continue
 
-                    signal_copy["options"] = options
+                        options = filter_strikes_near_spot(nfo_instruments, symbol, signal["signal"], stock_spot_prices[symbol], signal["current_atr"])
+                        options = OptionsMetrics(zerodha_client).populate_options_metrics(options)
+                        if options is None:
+                            print(f"⚠️ Skipping options for {symbol}: no suitable option strike found")
+                            signals_for_json.append(signal_copy)
+                            continue
+
+                        options = populate_options_ltp(options, zerodha_client)
+                        if options is None:
+                            print(f"⚠️ Skipping options for {symbol}: failed to populate option LTP")
+                            signals_for_json.append(signal_copy)
+                            continue
+
+                        options_target_stop_loss = calculate_target_stop_loss_options(futures_target_stop_loss, options["last_price"], signal["close"], config)
+                        options["options_target_sl_context"] = options_target_stop_loss
+                        signal_copy["options"] = options
 
                     signals_for_json.append(signal_copy)
                 except Exception as e:

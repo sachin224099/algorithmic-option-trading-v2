@@ -55,6 +55,10 @@ class Config:
 
     def get_options_default_delta(self):
         return self.get("options", "default_delta")
+
+    def get_options_enabled(self):
+        options = self.data.get("options", {})
+        return options.get("enabled", True)
     
     def get_scoring_weights(self, strategy_name=None):
         weights = self.get("scoring", "weights")

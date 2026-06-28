@@ -34,4 +34,17 @@ def get_minutes_data(kite, instrument_token, from_date, to_date, TIMEFRAME_MINUT
             f"{TIMEFRAME_MINUTES}minute",
             oi=oi
         )
-    )    
+    )
+
+
+@handle_exceptions
+def get_historical_data(kite, instrument_token, from_date, to_date, interval="15minute", oi=False):
+    return pd.DataFrame(
+        kite.historical_data(
+            instrument_token,
+            from_date,
+            to_date,
+            interval,
+            oi=oi
+        )
+    )

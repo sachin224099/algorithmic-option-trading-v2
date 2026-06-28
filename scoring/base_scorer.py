@@ -117,7 +117,10 @@ class BaseScorer:
 
     def score_option_volume(self, signal: Dict) -> float:
         w = self.weights["option_volume_spike_ratio"]
-        volume = signal["options"]["volume_spike"]
+        options = signal.get("options")
+        if not options:
+            return 0
+        volume = options["volume_spike"]
 
         if volume >= 5:
             return w
