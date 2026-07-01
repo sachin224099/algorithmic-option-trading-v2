@@ -131,14 +131,21 @@ def _generate_strategy_signals(df_closed: pd.DataFrame, config: Config):
                 df_closed,
                 timeframe_minutes=config.get_timeframe_minutes(),
                 opening_range_minutes=config.get_opening_range_minutes(),
-                signal_window_minutes=config.get_opening_range_signal_minutes()
+                signal_window_minutes=config.get_opening_range_signal_minutes(),
+                min_breakout_strength=config.get_orb_min_breakout_strength()
             )
         elif strategy_name == "ema_pullback_trend":
+            atr_value = calculate_atr(df_closed)
+            atr_percentage = calculate_atr_percentage_from_value(
+                atr_value, df_closed.iloc[-1]["close"]
+            )
             signal = ema_pullback_signal(
                 df_closed,
                 fast_period=config.get_ema_fast_period(),
                 slow_period=config.get_ema_slow_period(),
-                max_distance_pct=config.get_ema_pullback_max_distance_pct()
+                max_distance_pct=config.get_ema_pullback_max_distance_pct(),
+                atr_percentage=atr_percentage,
+                atr_multiplier=config.get_ema_pullback_atr_multiplier()
             )
 
         if signal is not None:
@@ -184,7 +191,7 @@ def _build_signal_row(
     for key, value in _calculate_vwap_derived_features(df_closed, signal_row["vwap"]).items():
         signal_row[key] = value
     signal_row["is_compression"] = detect_compression(df_closed, atr_series, config.get_compression_window())
-    signal_row["is_liquidity_sweep_breakout"] = liquidity_sweep_breakout(df_closed, config.get_lookback_candles())
+    signal_row["is_liquidity_sweep_breakout"] = liquidity_sweep_breakout(df_closed, config.get_lookback_candles(), direction=signal)
     signal_row["is_bollinger_compression"] = BollingerCompressionDetector().latest_signal(df_closed)
 
     ema_context = get_ema_pullback_context(

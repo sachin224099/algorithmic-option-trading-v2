@@ -110,7 +110,7 @@ def generate_signals_for_symbol(
         atr_expanding_2_candles = is_atr_expanding_2_candles(atr_series)
         vwap_context = extract_vwap_context(df_closed)
         is_compression = detect_compression(df_closed, atr_series, config.get_compression_window())
-        is_liquidity_sweep_breakout_flag = liquidity_sweep_breakout(df_closed, config.get_lookback_candles())
+        is_liquidity_sweep_breakout_flag = liquidity_sweep_breakout(df_closed, config.get_lookback_candles(), direction=signal_type)
         ema_context = get_ema_pullback_context(
             df_closed,
             fast_period=config.get_ema_fast_period(),

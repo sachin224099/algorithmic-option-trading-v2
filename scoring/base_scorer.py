@@ -33,7 +33,8 @@ class BaseScorer:
             return w
         if oi_structure == "NEUTRAL":
             return w * 0.3
-        return w * 0.5
+        # OI structure contradicts trade direction: no credit
+        return 0
 
     def score_price_momentum(self, price_change_pct: float) -> float:
         w = self.weights["price_momentum"]

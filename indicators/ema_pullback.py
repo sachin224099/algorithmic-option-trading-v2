@@ -125,12 +125,36 @@ def get_ema_pullback_context(
     return context
 
 
+def _resolve_pullback_distance_threshold(
+    max_distance_pct: float,
+    atr_percentage=None,
+    atr_multiplier=None,
+) -> float:
+    """
+    Resolve the max allowed pullback-depth threshold (in % of price).
+
+    Prefers a volatility-adjusted threshold (atr_multiplier * atr_percentage) so the
+    same gate scales across low- and high-volatility names. Falls back to the flat
+    max_distance_pct when ATR inputs are unavailable.
+    """
+    if (
+        atr_percentage is not None
+        and atr_multiplier is not None
+        and atr_percentage > 0
+        and atr_multiplier > 0
+    ):
+        return atr_multiplier * atr_percentage
+    return max_distance_pct
+
+
 @handle_exceptions
 def ema_pullback_signal(
     df: pd.DataFrame,
     fast_period: int = 20,
     slow_period: int = 50,
     max_distance_pct: float = 0.35,
+    atr_percentage=None,
+    atr_multiplier=None,
 ):
     if df is None or len(df) < slow_period + 3:
         return None
@@ -140,11 +164,15 @@ def ema_pullback_signal(
 
     context = get_ema_pullback_context(df, fast_period, slow_period)
 
+    distance_threshold = _resolve_pullback_distance_threshold(
+        max_distance_pct, atr_percentage, atr_multiplier
+    )
+
     if (
         context["ema_trend_direction"] == "UP"
         and context["ema_pullback_valid"]
         and context["ema_pullback_distance_pct"] is not None
-        and context["ema_pullback_distance_pct"] <= max_distance_pct
+        and context["ema_pullback_distance_pct"] <= distance_threshold
         and context["ema_resumption_strength"] is not None
         and context["ema_resumption_strength"] > 0.6
     ):
@@ -154,7 +182,7 @@ def ema_pullback_signal(
         context["ema_trend_direction"] == "DOWN"
         and context["ema_pullback_valid"]
         and context["ema_pullback_distance_pct"] is not None
-        and context["ema_pullback_distance_pct"] <= max_distance_pct
+        and context["ema_pullback_distance_pct"] <= distance_threshold
         and context["ema_resumption_strength"] is not None
         and context["ema_resumption_strength"] > 0.6
     ):

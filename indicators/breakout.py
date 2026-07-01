@@ -39,19 +39,37 @@ def breakout_signal(df, lookback=12):
 
     return None
 
-#will use this later for liquidity sweep breakout
-def liquidity_sweep_breakout(df, window=10):
+def liquidity_sweep_breakout(df, window=10, direction="CE"):
+    """
+    Detect a direction-aware liquidity sweep breakout.
+
+    CE (bullish): the previous candle wicks above resistance but closes back
+    below it (a failed breakout / stop-hunt above), and the current candle
+    closes above resistance (reclaim).
+
+    PE (bearish): the previous candle wicks below support but closes back above
+    it (a failed breakdown / stop-hunt below), and the current candle closes
+    below support (breakdown).
+
+    direction=None evaluates the bullish case (kept for backward compatibility).
+    """
 
     if len(df) < window + 2:
         return False
 
-    resistance = df["high"].iloc[-(window+2):-2].max()
-
     prev_high = df["high"].iloc[-2]
+    prev_low = df["low"].iloc[-2]
     prev_close = df["close"].iloc[-2]
-
     current_close = df["close"].iloc[-1]
 
+    if direction == "PE":
+        support = df["low"].iloc[-(window+2):-2].min()
+        sweep = prev_low < support and prev_close > support
+        breakdown = current_close < support
+        return sweep and breakdown
+
+    # Bullish (CE) or unspecified
+    resistance = df["high"].iloc[-(window+2):-2].max()
     sweep = prev_high > resistance and prev_close < resistance
     breakout = current_close > resistance
 

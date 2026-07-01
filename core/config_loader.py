@@ -38,6 +38,9 @@ class Config:
     def get_opening_range_signal_minutes(self):
         return self.get("strategy", "opening_range_signal_minutes")
 
+    def get_orb_min_breakout_strength(self):
+        return self.data.get("strategy", {}).get("orb_min_breakout_strength", 0.0)
+
     def get_ema_fast_period(self):
         return self.get("strategy", "ema_fast_period")
 
@@ -46,12 +49,18 @@ class Config:
 
     def get_ema_pullback_max_distance_pct(self):
         return self.get("strategy", "ema_pullback_max_distance_pct")
+
+    def get_ema_pullback_atr_multiplier(self):
+        return self.data.get("strategy", {}).get("ema_pullback_atr_multiplier")
     
     def get_futures_target_atr_multiplier(self):
         return self.get("futures", "target_atr_multiplier")
 
     def get_futures_stop_loss_atr_multiplier(self):
         return self.get("futures", "stop_loss_atr_multiplier")
+
+    def get_futures_regime_multipliers(self):
+        return self.data.get("futures", {}).get("regime_multipliers")
 
     def get_options_default_delta(self):
         return self.get("options", "default_delta")

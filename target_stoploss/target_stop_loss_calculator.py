@@ -42,21 +42,85 @@ def calculate_atr_stop_loss_futures(
     return round(sl, 2)    
 
 
+def classify_volatility_regime(signal_data: dict) -> str:
+    """
+    Classify a signal into a volatility/trend regime from existing features.
+
+    Buckets (precedence order):
+      - strong_trend:        trend aligned + ATR expanding (ride the move)
+      - high_vol_expansion:  sustained ATR expansion (wider stops/targets)
+      - low_vol_range:       compression and not expanding (tighter)
+      - normal:              default
+    """
+    if signal_data is None:
+        return "normal"
+
+    trend_aligned = bool(signal_data.get("ema_trend_aligned"))
+    expanding_2 = bool(signal_data.get("atr_expanding_2_candles"))
+    expanding_3 = bool(signal_data.get("atr_expanding_3_candles"))
+    compression = bool(signal_data.get("is_compression")) or bool(signal_data.get("is_bollinger_compression"))
+
+    if trend_aligned and (expanding_2 or expanding_3):
+        return "strong_trend"
+    if expanding_3:
+        return "high_vol_expansion"
+    if compression and not expanding_2:
+        return "low_vol_range"
+    return "normal"
+
+
+def _resolve_futures_multipliers(config: Config, signal_data: dict):
+    """Pick ATR multipliers from the regime table, falling back to scalars."""
+    target_mult = config.get_futures_target_atr_multiplier()
+    sl_mult = config.get_futures_stop_loss_atr_multiplier()
+    regime = None
+
+    regime_table = config.get_futures_regime_multipliers()
+    if signal_data is not None and regime_table:
+        regime = classify_volatility_regime(signal_data)
+        bucket = regime_table.get(regime) or regime_table.get("normal") or {}
+        target_mult = bucket.get("target", target_mult)
+        sl_mult = bucket.get("stop_loss", sl_mult)
+
+    return target_mult, sl_mult, regime
+
+
 def calculate_target_stop_loss_futures(
         breakout_price: float,
         atr: float,
         signal: str,
-        config: Config
+        config: Config,
+        signal_data: dict = None
 ):
     """
     Calculate target and stop loss levels on futures.
+
+    When `signal_data` is provided and a `futures.regime_multipliers` table is
+    configured, ATR multipliers are selected by the signal's volatility/trend
+    regime; otherwise the scalar config multipliers are used.
     """
 
-    target = calculate_directional_atr_target_futures(breakout_price, atr, signal, config.get_futures_target_atr_multiplier())
-    stop_loss = calculate_atr_stop_loss_futures(breakout_price, atr, signal, config.get_futures_stop_loss_atr_multiplier())
+    target_mult, sl_mult, regime = _resolve_futures_multipliers(config, signal_data)
+
+    target = calculate_directional_atr_target_futures(breakout_price, atr, signal, target_mult)
+    stop_loss = calculate_atr_stop_loss_futures(breakout_price, atr, signal, sl_mult)
+
+    target_pct = None
+    stop_loss_pct = None
+    if breakout_price:
+        if target is not None:
+            target_pct = round((target - breakout_price) / breakout_price * 100, 2)
+        if stop_loss is not None:
+            stop_loss_pct = round((stop_loss - breakout_price) / breakout_price * 100, 2)
+
     return {
         "target": target,
-        "stop_loss": stop_loss
+        "stop_loss": stop_loss,
+        "target_pct": target_pct,
+        "stop_loss_pct": stop_loss_pct,
+        "regime": regime,
+        "target_atr_multiplier": target_mult,
+        "stop_loss_atr_multiplier": sl_mult
     }
 
 

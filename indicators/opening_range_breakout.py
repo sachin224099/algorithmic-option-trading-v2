@@ -62,7 +62,10 @@ def get_opening_range_breakout_context(
         0,
         int((current_close_time - opening_range_end).total_seconds() // 60)
     )
-    window_valid = opening_range_end < current_close_time <= signal_window_end
+    # Candle timestamps are start-of-candle (Kite convention): keep the lower
+    # bound inclusive so the first post-range candle is eligible, and the upper
+    # bound exclusive so the window spans exactly signal_window_minutes.
+    window_valid = opening_range_end <= current_close_time < signal_window_end
 
     direction = None
     breakout_distance_pct = None
@@ -98,6 +101,7 @@ def opening_range_breakout_signal(
     timeframe_minutes: int = 15,
     opening_range_minutes: int = 30,
     signal_window_minutes: int = 30,
+    min_breakout_strength: float = 0.0,
 ):
     context = get_opening_range_breakout_context(
         df,
@@ -108,6 +112,14 @@ def opening_range_breakout_signal(
 
     if not context["orb_window_valid"]:
         return None
+
+    # Reject marginal breakouts that only tick past the level. breakout_strength
+    # is the distance beyond the level normalized by the opening-range size, so
+    # this gate is volatility-relative rather than a flat price threshold.
+    if min_breakout_strength > 0:
+        strength = context["orb_breakout_strength"]
+        if strength is None or strength < min_breakout_strength:
+            return None
 
     if "date" in df.columns:
         df_sorted = df.copy()

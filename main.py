@@ -169,6 +169,9 @@ def main():
                     futures_target_stop_loss = calculate_target_stop_loss_fixed_percentage(signal["close"], signal["signal"])
                     signal_copy["futures_target_sl_context"] = futures_target_stop_loss
 
+                    futures_target_stop_loss_atr = calculate_target_stop_loss_futures(signal["close"], signal["current_atr"], signal["signal"], config, signal_data=signal)
+                    signal_copy["futures_target_sl_context_atr"] = futures_target_stop_loss_atr
+
                     if options_enabled:
                         # Check if symbol exists in stock_spot_prices
                         if symbol not in stock_spot_prices:
@@ -191,6 +194,11 @@ def main():
 
                         options_target_stop_loss = calculate_target_stop_loss_options(futures_target_stop_loss, options["last_price"], signal["close"], config)
                         options["options_target_sl_context"] = options_target_stop_loss
+
+                        if futures_target_stop_loss_atr is not None:
+                            options_target_stop_loss_atr = calculate_target_stop_loss_options(futures_target_stop_loss_atr, options["last_price"], signal["close"], config)
+                            options["options_target_sl_context_atr"] = options_target_stop_loss_atr
+
                         signal_copy["options"] = options
 
                     signals_for_json.append(signal_copy)
